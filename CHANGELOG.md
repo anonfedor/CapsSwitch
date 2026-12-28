@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3-dev.3 — temporary logging override
+
+- Separate persistent Verbose preference, temporary -verbose override, and effective logging.
+- Duration-only Apply preserves temporary logging without persisting it.
+- Explicit logging changes, Defaults applied, or Reload settings clear the temporary override.
+- Windows build and runtime testing pending.
+
 ## 0.3-dev.2 — exact duration input
 
 - Add numeric duration entry synchronized with the slider.
