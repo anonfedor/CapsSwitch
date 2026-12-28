@@ -17,10 +17,12 @@ HoldDuration: 1..1000 ms, default 350; Windows timers have coarse resolution.
 Enabled: 0 or 1. Tray double-click toggles. Exit removes hook.
 Startup registration is opt-in via HKCU Run; menu shows registration only,
 not Task Manager Startup Apps approval/disable status. Disable before moving EXE.
+Do not enable ordinary startup when using elevated Task Scheduler startup.
+See README.md for setup and removal.
 Verbose=0 or 1 controls persistent logging; -verbose enables temporary logging without changing the INI. Duration-only Apply preserves the temporary override; explicit logging changes, applied Defaults or Reload settings clear it. Verbose writes CapsSwitch.log beside EXE, append-only, no ordinary key contents.
 Logs record insertion of shortcut, not confirmation of layout change.
 
-Known limitations: source not compiled or run on Windows in author environment.
+Status: feature freeze, daily-use testing since 2026-12-28. Maintainer reports successful Windows build and elevated startup after reboot. Author environment has not independently run Windows tests.
 Normal mode may not work with elevated apps. Explicit elevated launch is optional; secure UAC desktop remains unsupported. See README.md for protected-directory and optional interactive scheduled startup requirements. Test before configuring elevated unattended startup.
 Rapid typing before Caps release may use old layout. Windows timer/message
 scheduling can affect threshold. Hook can be silently removed by Windows.
