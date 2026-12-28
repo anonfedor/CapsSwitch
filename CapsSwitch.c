@@ -28,7 +28,7 @@
 #define ID_EDIT 104
 
 enum { IDLE, PASS, PENDING, LONG_DONE, CANCELLED };
-enum { LOG_SHORT=1, LOG_LONG, LOG_INPUT_FAIL, LOG_CANCEL, LOG_TIMER_FAIL, LOG_REARM_FAIL };
+enum { LOG_SHORT=1, LOG_LONG, LOG_INPUT_FAIL, LOG_CANCEL, LOG_TIMER_FAIL, LOG_REARM_FAIL, LOG_DESKTOP };
 static HWND window;
 static HHOOK hook;
 static HINSTANCE instance;
@@ -65,7 +65,7 @@ static void reset_transition(void) {
 }
 static void CALLBACK desktop_changed(HWINEVENTHOOK event_hook,DWORD event,HWND hwnd,LONG object,LONG child,DWORD thread,DWORD time) {
     (void)event_hook;(void)event;(void)hwnd;(void)object;(void)child;(void)thread;(void)time;
-    reset_transition(); eventlog(LOG_CANCEL,0);
+    reset_transition(); eventlog(LOG_DESKTOP,0);
 }
 static BOOL paths(void) {
     DWORD n=GetModuleFileNameW(NULL,exe,32768); if(!n||n>=32768) return FALSE;
@@ -133,11 +133,11 @@ static LRESULT CALLBACK keyboard(int code,WPARAM wp,LPARAM lp) {
 }
 static void update_tray(void) {
     int i=hook?0:(wanted?2:1); tray.hIcon=icons[i];
-    swprintf_s(tray.szTip,128,L"CapsSwitch 0.2 - %ls (%u ms)",i==0?L"Active":i==1?L"Disabled":L"Hook error",(unsigned)hold);
+    swprintf_s(tray.szTip,128,L"CapsSwitch 0.2.1 - %ls (%u ms)",i==0?L"Active":i==1?L"Disabled":L"Hook error",(unsigned)hold);
     if(tray_added) Shell_NotifyIconW(NIM_MODIFY,&tray);
 }
 static void add_tray(void) {
-    tray_added=Shell_NotifyIconW(NIM_ADD,&tray);
+    tray_added=Shell_NotifyIconW(NIM_ADD,&tray) || Shell_NotifyIconW(NIM_MODIFY,&tray);
     if(tray_added) { KillTimer(window,TRAY_RETRY); update_tray(); }
     else if(!SetTimer(window,TRAY_RETRY,1000,NULL)) {
         logline(L"Tray retry timer failed",GetLastError());
@@ -164,6 +164,7 @@ static void save_enabled(void) {
     }
 }
 static BOOL startup(void) {
+    if(wcslen(exe)>258) return FALSE;
     HKEY key; wchar_t value[262], expected[262]; DWORD size=sizeof(value),type=0;
     if(RegOpenKeyExW(HKEY_CURRENT_USER,RUNKEY,0,KEY_QUERY_VALUE,&key)!=ERROR_SUCCESS) return FALSE;
     LONG r=RegQueryValueExW(key,APP,NULL,&type,(BYTE*)value,&size); RegCloseKey(key);
@@ -173,6 +174,11 @@ static BOOL startup(void) {
     return _wcsicmp(value,expected)==0;
 }
 static void toggle_startup(void) {
+    if(wcslen(exe)>258) {
+        logline(L"Startup path too long for Run key",ERROR_INVALID_PARAMETER);
+        MessageBoxW(window,L"Executable path is too long for Windows startup registration (260 characters including quotes).",APP,MB_ICONWARNING);
+        return;
+    }
     HKEY key; LONG r=RegCreateKeyExW(HKEY_CURRENT_USER,RUNKEY,0,NULL,0,KEY_SET_VALUE,NULL,&key,NULL);
     if(r==ERROR_SUCCESS) {
         if(startup()) r=RegDeleteValueW(key,APP);
@@ -213,7 +219,8 @@ static LRESULT CALLBACK wndproc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         case LOG_INPUT_FAIL:logline(L"SendInput incomplete, error",(DWORD)lp);break;
         case LOG_CANCEL:logline(L"Gesture cancelled: focus or modifiers changed",0);break;
         case LOG_TIMER_FAIL:logline(L"Timer failed; native Caps passed",0);break;
-        case LOG_REARM_FAIL:logline(L"Timer rearm failed; gesture cancelled",(DWORD)lp);break; } return 0;
+        case LOG_REARM_FAIL:logline(L"Timer rearm failed; gesture cancelled",(DWORD)lp);break;
+        case LOG_DESKTOP:logline(L"Desktop switched: gesture state reset",0);break; } return 0;
     case TRAY:
         if(lp==WM_RBUTTONUP||lp==WM_CONTEXTMENU) menu();
         else if(lp==WM_LBUTTONDBLCLK) { set_enabled(!enabled); save_enabled(); }
@@ -245,7 +252,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE prev,LPWSTR cmd,int show) {
     if(!paths()) { CloseHandle(mutex); return 1; }
     int argc; LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&argc);
     if(argv) { for(int i=1;i<argc;i++) if(!_wcsicmp(argv[i],L"-verbose")) verbose=TRUE; LocalFree(argv); }
-    logline(L"CapsSwitch 0.2 started",0); config();
+    logline(L"CapsSwitch 0.2.1 started",0); config();
     WNDCLASSW cls={0}; cls.lpfnWndProc=wndproc; cls.hInstance=h; cls.lpszClassName=APP;
     if(!RegisterClassW(&cls)) { CloseHandle(mutex); return 1; }
     window=CreateWindowExW(0,APP,APP,WS_OVERLAPPED,0,0,0,0,NULL,NULL,h,NULL);
