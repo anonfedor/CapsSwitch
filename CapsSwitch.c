@@ -7,6 +7,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <wtsapi32.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -43,18 +44,61 @@ static DWORD started;
 static HWND target;
 static wchar_t exe[32768], ini[32768], logfile[32768];
 static HICON icons[3];
+static HANDLE data_token;
+static BOOL elevated;
+
+/* Use this account's filtered token for user-writable data, never the
+   elevated token. Fail closed if no filtered token is available. */
+static BOOL init_data_token(void) {
+    HANDLE process_token=NULL;
+    TOKEN_ELEVATION elevation;
+    DWORD size=0;
+    if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&process_token)) return FALSE;
+    BOOL ok=GetTokenInformation(process_token,TokenElevation,&elevation,sizeof(elevation),&size);
+    if(ok) {
+        elevated=elevation.TokenIsElevated!=0;
+        if(elevated) {
+            TOKEN_ELEVATION_TYPE type;
+            TOKEN_LINKED_TOKEN linked;
+            ok=GetTokenInformation(process_token,TokenElevationType,&type,sizeof(type),&size)
+               && type==TokenElevationTypeFull
+               && GetTokenInformation(process_token,TokenLinkedToken,&linked,sizeof(linked),&size);
+            if(ok) {
+                TOKEN_ELEVATION limited;
+                ok=GetTokenInformation(linked.LinkedToken,TokenElevation,&limited,sizeof(limited),&size)
+                   && !limited.TokenIsElevated
+                   && DuplicateTokenEx(linked.LinkedToken,TOKEN_QUERY|TOKEN_IMPERSONATE,NULL,SecurityImpersonation,TokenImpersonation,&data_token);
+                CloseHandle(linked.LinkedToken);
+            }
+        }
+    }
+    CloseHandle(process_token);
+    return ok;
+}
+static BOOL begin_data(void) {
+    return !elevated || (data_token && ImpersonateLoggedOnUser(data_token));
+}
+static void end_data(void) {
+    if(elevated && !RevertToSelf()) ExitProcess(1);
+}
+static void data_error(void) {
+    MessageBoxW(window,L"Cannot access CapsSwitch user data with ordinary permissions. CapsSwitch will exit.",APP,MB_ICONERROR);
+}
+
 
 static void logline(const wchar_t *s, unsigned long value) {
     if (!verbose) return;
     FILE *f=NULL;
-    if (_wfopen_s(&f,logfile,L"a, ccs=UTF-8") || !f) {
+    BOOL access=begin_data();
+    if (!access || _wfopen_s(&f,logfile,L"a, ccs=UTF-8") || !f) {
+        if(access) end_data();
         static BOOL warned;
-        if(!warned) { warned=TRUE; MessageBoxW(window,L"Verbose logging requested, but CapsSwitch.log cannot be opened beside the executable.",APP,MB_ICONWARNING); }
+        if(!warned) { warned=TRUE; MessageBoxW(window,L"Verbose logging requested, but CapsSwitch.log cannot be opened in Local AppData.",APP,MB_ICONWARNING); }
         return;
     }
     SYSTEMTIME t; GetLocalTime(&t);
     fwprintf(f,L"%04u-%02u-%02u %02u:%02u:%02u.%03u %ls (%lu)\n",(unsigned)t.wYear,(unsigned)t.wMonth,(unsigned)t.wDay,(unsigned)t.wHour,(unsigned)t.wMinute,(unsigned)t.wSecond,(unsigned)t.wMilliseconds,s,value);
-    fclose(f);
+    fclose(f); end_data();
 }
 static void eventlog(unsigned code,DWORD value) { if(verbose) PostMessageW(window,LOGMSG,code,(LPARAM)value); }
 static BOOL down(int vk) { return (GetAsyncKeyState(vk)&0x8000)!=0; }
@@ -69,25 +113,36 @@ static void CALLBACK desktop_changed(HWINEVENTHOOK event_hook,DWORD event,HWND h
 }
 static BOOL paths(void) {
     DWORD n=GetModuleFileNameW(NULL,exe,32768); if(!n||n>=32768) return FALSE;
-    wchar_t *p=wcsrchr(exe,L'\\'); if(!p) return FALSE;
-    size_t dir=(size_t)(p-exe+1); if(dir+32>=32768) return FALSE;
-    wmemcpy(ini,exe,dir); wcscpy_s(ini+dir,32768-dir,L"CapsSwitch.ini");
-    wmemcpy(logfile,exe,dir); wcscpy_s(logfile+dir,32768-dir,L"CapsSwitch.log"); return TRUE;
+    wchar_t base[MAX_PATH], dir[MAX_PATH];
+    if(!begin_data()) return FALSE;
+    BOOL ok=SUCCEEDED(SHGetFolderPathW(NULL,CSIDL_LOCAL_APPDATA|CSIDL_FLAG_CREATE,data_token,SHGFP_TYPE_CURRENT,base))
+        && swprintf_s(dir,MAX_PATH,L"%ls\\CapsSwitch",base)>0;
+    if(ok && !CreateDirectoryW(dir,NULL)) {
+        DWORD error=GetLastError(), attrs=GetFileAttributesW(dir);
+        ok=error==ERROR_ALREADY_EXISTS && attrs!=INVALID_FILE_ATTRIBUTES && (attrs&FILE_ATTRIBUTE_DIRECTORY)!=0;
+    }
+    if(ok) ok=swprintf_s(ini,32768,L"%ls\\CapsSwitch.ini",dir)>0
+           && swprintf_s(logfile,32768,L"%ls\\CapsSwitch.log",dir)>0;
+    end_data(); return ok;
 }
-static void config(void) {
+static BOOL config(void) {
+    if(!begin_data()) return FALSE;
+    BOOL incomplete=FALSE;
     HANDLE f=CreateFileW(ini,GENERIC_WRITE,FILE_SHARE_READ,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
     if(f!=INVALID_HANDLE_VALUE) {
         const char data[]="[General]\r\n; Long press in milliseconds (1-1000).\r\nHoldDuration=350\r\n; Enable on launch (0 or 1).\r\nEnabled=1\r\n";
         DWORD n; BOOL ok=WriteFile(f,data,(DWORD)(sizeof(data)-1),&n,NULL); CloseHandle(f);
-        if(!ok||n!=(DWORD)(sizeof(data)-1)) logline(L"INI creation incomplete",0);
-    }
+        if(!ok||n!=(DWORD)(sizeof(data)-1)) incomplete=TRUE;
+    } else if(GetLastError()!=ERROR_FILE_EXISTS && GetLastError()!=ERROR_ALREADY_EXISTS) { end_data(); return FALSE; }
     wchar_t buf[64],*end; unsigned long x;
     GetPrivateProfileStringW(L"General",L"HoldDuration",L"350",buf,64,ini);
     errno=0; x=wcstoul(buf,&end,10);
     hold=(uint16_t)((!errno && end!=buf && !*end && buf[0]!=L'-' && x>=1 && x<=1000)?x:350);
     GetPrivateProfileStringW(L"General",L"Enabled",L"1",buf,64,ini);
     wanted=wcscmp(buf,L"0")!=0;
-    logline(L"HoldDuration ms",hold);
+    end_data();
+    if(incomplete) { logline(L"INI creation incomplete",0); return FALSE; }
+    logline(L"HoldDuration ms",hold); return TRUE;
 }
 static void inject(BOOL caps) {
     INPUT in[4]={0}; UINT count=caps?2:4;
@@ -133,7 +188,7 @@ static LRESULT CALLBACK keyboard(int code,WPARAM wp,LPARAM lp) {
 }
 static void update_tray(void) {
     int i=hook?0:(wanted?2:1); tray.hIcon=icons[i];
-    swprintf_s(tray.szTip,128,L"CapsSwitch 0.2.1 - %ls (%u ms)",i==0?L"Active":i==1?L"Disabled":L"Hook error",(unsigned)hold);
+    swprintf_s(tray.szTip,128,L"CapsSwitch 0.2.3-dev.1 - %ls (%u ms)",i==0?L"Active":i==1?L"Disabled":L"Hook error",(unsigned)hold);
     if(tray_added) Shell_NotifyIconW(NIM_MODIFY,&tray);
 }
 static void add_tray(void) {
@@ -158,8 +213,11 @@ static void set_enabled(BOOL on) {
     enabled=hook!=NULL; update_tray();
 }
 static void save_enabled(void) {
-    if(!WritePrivateProfileStringW(L"General",L"Enabled",wanted?L"1":L"0",ini)) {
-        logline(L"INI write failed",GetLastError());
+    BOOL access=begin_data();
+    BOOL ok=access && WritePrivateProfileStringW(L"General",L"Enabled",wanted?L"1":L"0",ini);
+    DWORD error=ok?0:GetLastError(); if(access) end_data();
+    if(!ok) {
+        logline(L"INI write failed",error);
         MessageBoxW(window,L"Setting changed for this session, but could not save INI.",APP,MB_ICONWARNING);
     }
 }
@@ -193,7 +251,7 @@ static void menu(void) {
     AppendMenuW(m,MF_STRING|(enabled?MF_CHECKED:0),ID_ENABLE,L"Enabled");
     AppendMenuW(m,MF_STRING|(startup()?MF_CHECKED:0),ID_START,L"Start with Windows (registered)");
     AppendMenuW(m,MF_SEPARATOR,0,NULL);
-    AppendMenuW(m,MF_STRING,ID_EDIT,L"Edit settings (INI)");
+    AppendMenuW(m,MF_STRING,ID_EDIT,elevated?L"Settings location (INI)":L"Edit settings (INI)");
     AppendMenuW(m,MF_STRING,ID_RELOAD,L"Reload settings");
     AppendMenuW(m,MF_SEPARATOR,0,NULL); AppendMenuW(m,MF_STRING,ID_EXIT,L"Exit");
     POINT p; GetCursorPos(&p); SetForegroundWindow(window);
@@ -229,8 +287,8 @@ static LRESULT CALLBACK wndproc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         switch(LOWORD(wp)) {
         case ID_ENABLE:set_enabled(!enabled); save_enabled();break;
         case ID_START:toggle_startup();break;
-        case ID_EDIT: { size_t n=wcslen(ini)+3; wchar_t *arg=malloc(n*sizeof(*arg)); if(arg) { if(swprintf_s(arg,n,L"\"%ls\"",ini)>0) ShellExecuteW(w,L"open",L"notepad.exe",arg,NULL,SW_SHOWNORMAL); free(arg); } else logline(L"INI editor allocation failed",0); break; }
-        case ID_RELOAD:config();set_enabled(wanted);break;
+        case ID_EDIT: { if(elevated) { MessageBoxW(w,ini,L"Edit this file from a normal, non-elevated editor",MB_OK); break; } size_t n=wcslen(ini)+3; wchar_t *arg=malloc(n*sizeof(*arg)); if(arg) { if(swprintf_s(arg,n,L"\"%ls\"",ini)>0) ShellExecuteW(w,L"open",L"notepad.exe",arg,NULL,SW_SHOWNORMAL); free(arg); } else logline(L"INI editor allocation failed",0); break; }
+        case ID_RELOAD:if(config()) set_enabled(wanted); else { data_error(); DestroyWindow(w); } break;
         case ID_EXIT:DestroyWindow(w);break;
         } return 0;
     case WM_WTSSESSION_CHANGE:
@@ -249,10 +307,10 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE prev,LPWSTR cmd,int show) {
     (void)prev;(void)cmd;(void)show; instance=h;
     HANDLE mutex=CreateMutexW(NULL,FALSE,L"Local\\CapsSwitch"); DWORD err=GetLastError();
     if(!mutex||err==ERROR_ALREADY_EXISTS) { if(mutex) CloseHandle(mutex); return 1; }
-    if(!paths()) { CloseHandle(mutex); return 1; }
+    if(!init_data_token()||!paths()) { data_error(); if(data_token) CloseHandle(data_token); CloseHandle(mutex); return 1; }
     int argc; LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&argc);
     if(argv) { for(int i=1;i<argc;i++) if(!_wcsicmp(argv[i],L"-verbose")) verbose=TRUE; LocalFree(argv); }
-    logline(L"CapsSwitch 0.2.1 started",0); config();
+    logline(L"CapsSwitch 0.2.3-dev.1 started",0); logline(L"Process elevated",(DWORD)elevated); if(!config()) { data_error(); if(data_token) CloseHandle(data_token); CloseHandle(mutex); return 1; }
     WNDCLASSW cls={0}; cls.lpfnWndProc=wndproc; cls.hInstance=h; cls.lpszClassName=APP;
     if(!RegisterClassW(&cls)) { CloseHandle(mutex); return 1; }
     window=CreateWindowExW(0,APP,APP,WS_OVERLAPPED,0,0,0,0,NULL,NULL,h,NULL);
@@ -268,5 +326,5 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE prev,LPWSTR cmd,int show) {
     if(tray_added) set_enabled(wanted);
     MSG m; BOOL result; while((result=GetMessageW(&m,NULL,0,0))>0) { TranslateMessage(&m); DispatchMessageW(&m); }
     if(result==-1&&IsWindow(window)) DestroyWindow(window);
-    logline(L"Stopped",0); CloseHandle(mutex); return result==-1?1:0;
+    logline(L"Stopped",0); if(data_token) CloseHandle(data_token); CloseHandle(mutex); return result==-1?1:0;
 }
