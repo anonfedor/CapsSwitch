@@ -1,0 +1,13 @@
+# Build outputs
+*.exe
+*.obj
+*.res
+*.pdb
+*.ilk
+*.lib
+*.exp
+build/
+.vs/
+# Local configuration and logs
+CapsSwitch.ini
+*.log
