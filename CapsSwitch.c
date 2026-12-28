@@ -43,7 +43,7 @@ static NOTIFYICONDATAW tray;
 static UINT taskbar;
 static BOOL tray_added, session_registered;
 static HWINEVENTHOOK desktop_hook;
-static BOOL verbose, verbose_on_launch, enabled=TRUE, wanted=TRUE, stopping, suspended;
+static BOOL verbose, verbose_on_launch, verbose_saved, verbose_temporary, enabled=TRUE, wanted=TRUE, stopping, suspended;
 static int state=IDLE;
 static uint16_t hold=350, gesture_hold;
 static DWORD started;
@@ -51,6 +51,7 @@ static HWND target;
 static wchar_t exe[32768], ini[32768], logfile[32768];
 static HICON icons[3];
 static HWND settings_dialog;
+static BOOL settings_logging_touched;
 
 static void logline(const wchar_t *s, unsigned long value) {
     if (!verbose) return;
@@ -96,8 +97,10 @@ static void config(void) {
     GetPrivateProfileStringW(L"General",L"Enabled",L"1",buf,64,ini);
     wanted=wcscmp(buf,L"0")!=0;
     GetPrivateProfileStringW(L"General",L"Verbose",L"0",buf,64,ini);
-    verbose=wcscmp(buf,L"1")==0;
-    if(verbose_on_launch) { verbose=TRUE; verbose_on_launch=FALSE; }
+    verbose_saved=wcscmp(buf,L"1")==0;
+    verbose_temporary=verbose_on_launch;
+    verbose_on_launch=FALSE;
+    verbose=verbose_saved||verbose_temporary;
     logline(L"HoldDuration ms",hold);
 }
 static void inject(BOOL caps) {
@@ -144,7 +147,7 @@ static LRESULT CALLBACK keyboard(int code,WPARAM wp,LPARAM lp) {
 }
 static void update_tray(void) {
     int i=hook?0:(wanted?2:1); tray.hIcon=icons[i];
-    swprintf_s(tray.szTip,128,L"CapsSwitch 0.3-dev.2 - %ls (%u ms)",i==0?L"Active":i==1?L"Disabled":L"Hook error",(unsigned)hold);
+    swprintf_s(tray.szTip,128,L"CapsSwitch 0.3-dev.3 - %ls (%u ms)",i==0?L"Active":i==1?L"Disabled":L"Hook error",(unsigned)hold);
     if(tray_added) Shell_NotifyIconW(NIM_MODIFY,&tray);
 }
 static void add_tray(void) {
@@ -228,7 +231,9 @@ static INT_PTR CALLBACK settings_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) {
         SendDlgItemMessageW(dlg,IDC_HOLD,TBM_SETRANGE,TRUE,MAKELPARAM(1,1000));
         SendDlgItemMessageW(dlg,IDC_HOLD,TBM_SETTICFREQ,100,0);
         SendDlgItemMessageW(dlg,IDC_HOLD,TBM_SETPAGESIZE,0,50);
-        settings_values(dlg,hold,wanted,verbose);
+        settings_logging_touched=FALSE;
+        settings_values(dlg,hold,wanted,verbose_saved);
+        SetDlgItemTextW(dlg,IDC_VERBOSE,verbose_temporary?L"Enable diagnostic logging (saved; temporary active)":L"Enable diagnostic logging (saved)");
         return TRUE;
     case WM_HSCROLL:
         if((HWND)lp==GetDlgItem(dlg,IDC_HOLD)) { settings_label(dlg); return TRUE; }
@@ -242,7 +247,10 @@ static INT_PTR CALLBACK settings_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) {
                     SendDlgItemMessageW(dlg,IDC_HOLD,TBM_SETPOS,TRUE,(LPARAM)value);
             }
             return TRUE;
-        case IDC_DEFAULTS: settings_values(dlg,350,TRUE,FALSE); return TRUE;
+        case IDC_VERBOSE:
+            if(HIWORD(wp)==BN_CLICKED) settings_logging_touched=TRUE;
+            return TRUE;
+        case IDC_DEFAULTS: settings_logging_touched=TRUE; settings_values(dlg,350,TRUE,FALSE); return TRUE;
         case IDCANCEL: EndDialog(dlg,IDCANCEL); return TRUE;
         case IDOK: {
             unsigned value;
@@ -268,8 +276,11 @@ static INT_PTR CALLBACK settings_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) {
                 MessageBoxW(dlg,L"Could not save settings. Check the directory permissions.",APP,MB_ICONERROR);
                 return TRUE;
             }
-            if(verbose&&!logging) logline(L"Diagnostic logging disabled",0);
-            hold=(uint16_t)value; verbose=logging;
+            if(settings_logging_touched) verbose_temporary=FALSE;
+            verbose_saved=logging;
+            BOOL next_verbose=verbose_saved||verbose_temporary;
+            if(verbose&&!next_verbose) logline(L"Diagnostic logging disabled",0);
+            hold=(uint16_t)value; verbose=next_verbose;
             logline(L"Settings applied; HoldDuration ms",hold);
             set_enabled(on);
             if(wanted!=on || enabled!=on)
@@ -355,7 +366,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE prev,LPWSTR cmd,int show) {
     if(!paths()) { CloseHandle(mutex); return 1; }
     int argc; LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&argc);
     if(argv) { for(int i=1;i<argc;i++) if(!_wcsicmp(argv[i],L"-verbose")) verbose_on_launch=TRUE; LocalFree(argv); }
-    config(); logline(L"CapsSwitch 0.3-dev.2 started",0);
+    config(); logline(L"CapsSwitch 0.3-dev.3 started",0);
     WNDCLASSW cls={0}; cls.lpfnWndProc=wndproc; cls.hInstance=h; cls.lpszClassName=APP;
     if(!RegisterClassW(&cls)) { CloseHandle(mutex); return 1; }
     window=CreateWindowExW(0,APP,APP,WS_OVERLAPPED,0,0,0,0,NULL,NULL,h,NULL);
