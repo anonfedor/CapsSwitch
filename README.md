@@ -56,7 +56,7 @@ Hold duration is expressed in milliseconds (1–1000). Startup registration is m
 
 ## Development status
 
-**Pre-release / 0.3-dev.1.** Windows runtime behavior, elevated applications, fast typing, sleep/resume and game compatibility require testing. No stable release is available yet. Disable or exit the utility if a game or anti-cheat system objects to keyboard hooks.
+**Pre-release / 0.3-dev.3.** Windows runtime behavior, elevated applications, fast typing, sleep/resume and game compatibility require testing. No stable release is available yet. Disable or exit the utility if a game or anti-cheat system objects to keyboard hooks.
 
 ## Privileges and startup
 
@@ -64,7 +64,7 @@ Normal EXE launch and ordinary HKCU Run startup remain supported. Windows privil
 
 For optional elevated logon startup, the administrator can manually configure an interactive Task Scheduler task with highest available privileges for their own account. Use a protected installation directory such as Program Files, including protected executable, INI, log and parent directories; never schedule an elevated executable from a user-writable directory. Disable the ordinary startup entry first. CapsSwitch does not install or manage tasks itself. Review and test 0.3 before using unattended elevated startup.
 
-Settings does not launch external editors or shells. Apply writes the three known General keys, replacing that section (other sections remain untouched). Apply closes the dialog; Cancel and Defaults alone do not save changes. The command-line -verbose enables logging at launch only; Settings or Reload settings can override it during the session.
+Settings does not launch external editors or shells. Apply writes the three known General keys, replacing that section (other sections remain untouched). Apply closes the dialog; Cancel and Defaults alone do not save changes. The command-line -verbose enables temporary logging without changing the saved preference. Duration-only Apply preserves that override; explicitly changing logging, applying Defaults, or Reload settings clears it.
 
 See [Design](DESIGN.md) and [Testing](TESTING.md) for the development plan.
 
