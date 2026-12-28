@@ -17,6 +17,7 @@
 #define APP L"CapsSwitch"
 #define TRAY (WM_APP+1)
 #define LOGMSG (WM_APP+2)
+#define TRACE_MSG (WM_APP+3)
 #define TIMER 1
 #define TRAY_RETRY 2
 #define TAG ((ULONG_PTR)0x43535031)
@@ -44,6 +45,19 @@ static HWND target;
 static wchar_t exe[32768], ini[32768], logfile[32768];
 static HICON icons[3];
 
+/* Bounded numeric trace; no text input, titles or process names. */
+enum { TR_DOWN=1, TR_UP, TR_PASS_UP, TR_SWALLOW_UP, TR_PASS_REPEAT,
+       TR_SWALLOW_REPEAT, TR_PASS_MOD, TR_PASS_TIMER, TR_PENDING,
+       TR_FINISH, TR_CANCEL_FOCUS, TR_CANCEL_MOD, TR_SEND, TR_RELEASE,
+       TR_DESKTOP_BEFORE, TR_DESKTOP_AFTER, TR_RELOAD_BEFORE, TR_RELOAD_AFTER,
+       TR_MENU, TR_TIMER, TR_FOCUS_MATCH, TR_SESSION_BEFORE, TR_SESSION_AFTER,
+       TR_SET_ENABLED, TR_PASS_STOP, TR_PASS_SUSPEND };
+static void trace(unsigned event,DWORD detail) {
+    if(verbose) PostMessageW(window,TRACE_MSG,(WPARAM)(event | ((unsigned)state<<8) | ((hook!=NULL)?0x1000u:0)),(LPARAM)detail);
+}
+static void trace_write(WPARAM packed,DWORD detail);
+
+
 static void logline(const wchar_t *s, unsigned long value) {
     if (!verbose) return;
     FILE *f=NULL;
@@ -56,6 +70,14 @@ static void logline(const wchar_t *s, unsigned long value) {
     fwprintf(f,L"%04u-%02u-%02u %02u:%02u:%02u.%03u %ls (%lu)\n",(unsigned)t.wYear,(unsigned)t.wMonth,(unsigned)t.wDay,(unsigned)t.wHour,(unsigned)t.wMinute,(unsigned)t.wSecond,(unsigned)t.wMilliseconds,s,value);
     fclose(f);
 }
+static void trace_write(WPARAM packed,DWORD detail) {
+    static const wchar_t *const names[]={L"unknown",L"physical Caps down",L"physical Caps up",L"pass up",L"swallow up",L"pass repeat",L"swallow repeat",L"pass modified",L"pass timer failure",L"pending/swallow down",L"finish (long=1)",L"cancel focus",L"cancel modifiers",L"SendInput (requested<<8 | sent)",L"cleanup SendInput (requested<<8 | sent)",L"desktop before",L"desktop after",L"reload before",L"reload after",L"tray menu",L"timer elapsed ms",L"foreground matches target",L"session before",L"session after",L"set enabled requested",L"pass stopping",L"pass suspended"};
+    static const wchar_t *const states[]={L"IDLE",L"PASS",L"PENDING",L"LONG_DONE",L"CANCELLED"};
+    unsigned e=(unsigned)(packed&255),s=(unsigned)((packed>>8)&15);
+    wchar_t line[160];
+    swprintf_s(line,160,L"TRACE %ls state=%ls hook_handle=%u",e<sizeof(names)/sizeof(names[0])?names[e]:names[0],s<sizeof(states)/sizeof(states[0])?states[s]:L"unknown",(packed&0x1000)?1u:0u);
+    logline(line,detail);
+}
 static void eventlog(unsigned code,DWORD value) { if(verbose) PostMessageW(window,LOGMSG,code,(LPARAM)value); }
 static BOOL down(int vk) { return (GetAsyncKeyState(vk)&0x8000)!=0; }
 static BOOL modified(void) { return down(VK_SHIFT)||down(VK_CONTROL)||down(VK_MENU)||down(VK_LWIN)||down(VK_RWIN); }
@@ -65,7 +87,7 @@ static void reset_transition(void) {
 }
 static void CALLBACK desktop_changed(HWINEVENTHOOK event_hook,DWORD event,HWND hwnd,LONG object,LONG child,DWORD thread,DWORD time) {
     (void)event_hook;(void)event;(void)hwnd;(void)object;(void)child;(void)thread;(void)time;
-    reset_transition(); eventlog(LOG_DESKTOP,0);
+    trace(TR_DESKTOP_BEFORE,0); reset_transition(); trace(TR_DESKTOP_AFTER,(DWORD)state); eventlog(LOG_DESKTOP,0);
 }
 static BOOL paths(void) {
     DWORD n=GetModuleFileNameW(NULL,exe,32768); if(!n||n>=32768) return FALSE;
@@ -99,19 +121,22 @@ static void inject(BOOL caps) {
         if(keys[i]==VK_LWIN) in[i].ki.dwFlags|=KEYEVENTF_EXTENDEDKEY;
     }
     UINT sent=SendInput(count,in,sizeof(INPUT));
+    DWORD err=sent!=count?GetLastError():0;
+    trace(TR_SEND,(count<<8)|sent);
     if(sent!=count) {
-        DWORD err=GetLastError();
         /* Release only synthetic keys whose down event was inserted. */
         if(sent && sent<count) {
             INPUT release[2]={0}; UINT r=0;
             if(!caps&&sent==2) release[r++]=in[2];
-            release[r++]=in[count-1]; SendInput(r,release,sizeof(INPUT));
+            release[r++]=in[count-1]; UINT released=SendInput(r,release,sizeof(INPUT)); trace(TR_RELEASE,(r<<8)|released);
         }
         eventlog(LOG_INPUT_FAIL,err);
     } else eventlog(caps?LOG_LONG:LOG_SHORT,GetTickCount()-started);
 }
 static void finish(BOOL longpress) {
-    if(GetForegroundWindow()!=target||modified()) { state=CANCELLED; eventlog(LOG_CANCEL,0); return; }
+    trace(TR_FINISH,(DWORD)longpress);
+    if(GetForegroundWindow()!=target) { state=CANCELLED; trace(TR_CANCEL_FOCUS,0); eventlog(LOG_CANCEL,0); return; }
+    if(modified()) { state=CANCELLED; trace(TR_CANCEL_MOD,0); eventlog(LOG_CANCEL,0); return; }
     state=LONG_DONE; inject(longpress);
 }
 static LRESULT CALLBACK keyboard(int code,WPARAM wp,LPARAM lp) {
@@ -119,21 +144,22 @@ static LRESULT CALLBACK keyboard(int code,WPARAM wp,LPARAM lp) {
     const KBDLLHOOKSTRUCT *k=(const KBDLLHOOKSTRUCT*)lp;
     if(k->vkCode!=VK_CAPITAL || (k->flags&LLKHF_INJECTED)) return CallNextHookEx(NULL,code,wp,lp);
     BOOL up=(k->flags&LLKHF_UP)!=0;
+    trace(up?TR_UP:TR_DOWN,k->time);
     if(up) {
-        if(state==PASS||state==IDLE) { reset(); return CallNextHookEx(NULL,code,wp,lp); }
+        if(state==PASS||state==IDLE) { reset(); trace(TR_PASS_UP,0); return CallNextHookEx(NULL,code,wp,lp); }
         if(state==PENDING) { KillTimer(window,TIMER); finish((DWORD)(k->time-started)>=gesture_hold); }
-        reset(); return 1;
+        reset(); trace(TR_SWALLOW_UP,0); return 1;
     }
-    if(state==PASS) return CallNextHookEx(NULL,code,wp,lp);
-    if(state!=IDLE) return 1;
-    if(stopping||suspended||modified()||(k->flags&LLKHF_ALTDOWN)) { state=PASS; return CallNextHookEx(NULL,code,wp,lp); }
+    if(state==PASS) { trace(TR_PASS_REPEAT,0); return CallNextHookEx(NULL,code,wp,lp); }
+    if(state!=IDLE) { trace(TR_SWALLOW_REPEAT,0); return 1; }
+    if(stopping||suspended||modified()||(k->flags&LLKHF_ALTDOWN)) { state=PASS; trace(stopping?TR_PASS_STOP:suspended?TR_PASS_SUSPEND:TR_PASS_MOD,0); return CallNextHookEx(NULL,code,wp,lp); }
     started=k->time; gesture_hold=hold; target=GetForegroundWindow(); state=PENDING;
-    if(!SetTimer(window,TIMER,gesture_hold,NULL)) { state=PASS; eventlog(LOG_TIMER_FAIL,0); return CallNextHookEx(NULL,code,wp,lp); }
-    return 1;
+    if(!SetTimer(window,TIMER,gesture_hold,NULL)) { state=PASS; trace(TR_PASS_TIMER,0); eventlog(LOG_TIMER_FAIL,0); return CallNextHookEx(NULL,code,wp,lp); }
+    trace(TR_PENDING,gesture_hold); return 1;
 }
 static void update_tray(void) {
     int i=hook?0:(wanted?2:1); tray.hIcon=icons[i];
-    swprintf_s(tray.szTip,128,L"CapsSwitch 0.2.1 - %ls (%u ms)",i==0?L"Active":i==1?L"Disabled":L"Hook error",(unsigned)hold);
+    swprintf_s(tray.szTip,128,L"CapsSwitch 0.2.2-dev.1 - %ls (%u ms)",i==0?L"Active":i==1?L"Disabled":L"Hook error",(unsigned)hold);
     if(tray_added) Shell_NotifyIconW(NIM_MODIFY,&tray);
 }
 static void add_tray(void) {
@@ -146,7 +172,7 @@ static void add_tray(void) {
     }
 }
 static void set_enabled(BOOL on) {
-    wanted=on;
+    trace(TR_SET_ENABLED,(DWORD)on); wanted=on;
     if(on&&!hook) {
         reset(); if(down(VK_CAPITAL)) state=PASS;
         hook=SetWindowsHookExW(WH_KEYBOARD_LL,keyboard,instance,0);
@@ -189,6 +215,7 @@ static void toggle_startup(void) {
     if(r!=ERROR_SUCCESS) MessageBoxW(window,L"Could not update startup registration.",APP,MB_ICONERROR);
 }
 static void menu(void) {
+    trace(TR_MENU,0);
     HMENU m=CreatePopupMenu(); if(!m) return;
     AppendMenuW(m,MF_STRING|(enabled?MF_CHECKED:0),ID_ENABLE,L"Enabled");
     AppendMenuW(m,MF_STRING|(startup()?MF_CHECKED:0),ID_START,L"Start with Windows (registered)");
@@ -208,11 +235,13 @@ static LRESULT CALLBACK wndproc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         if(wp==TRAY_RETRY) { if(!tray_added) { add_tray(); if(tray_added&&!hook&&wanted) set_enabled(TRUE); } else KillTimer(w,TRAY_RETRY); return 0; }
         if(wp==TIMER&&state==PENDING) {
             DWORD elapsed=GetTickCount()-started;
+            trace(TR_TIMER,elapsed);
             if(elapsed>=gesture_hold) { KillTimer(w,TIMER); finish(TRUE); }
             else if(!SetTimer(w,TIMER,gesture_hold-elapsed,NULL)) {
                 DWORD err=GetLastError(); KillTimer(w,TIMER); state=CANCELLED; eventlog(LOG_REARM_FAIL,err);
             }
         } return 0;
+    case TRACE_MSG: trace_write(wp,(DWORD)lp); return 0;
     case LOGMSG:
         switch(wp) { case LOG_SHORT:logline(L"Language shortcut inserted, elapsed ms",(DWORD)lp);break;
         case LOG_LONG:logline(L"Caps toggle inserted, elapsed ms",(DWORD)lp);break;
@@ -230,11 +259,11 @@ static LRESULT CALLBACK wndproc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         case ID_ENABLE:set_enabled(!enabled); save_enabled();break;
         case ID_START:toggle_startup();break;
         case ID_EDIT: { size_t n=wcslen(ini)+3; wchar_t *arg=malloc(n*sizeof(*arg)); if(arg) { if(swprintf_s(arg,n,L"\"%ls\"",ini)>0) ShellExecuteW(w,L"open",L"notepad.exe",arg,NULL,SW_SHOWNORMAL); free(arg); } else logline(L"INI editor allocation failed",0); break; }
-        case ID_RELOAD:config();set_enabled(wanted);break;
+        case ID_RELOAD:trace(TR_RELOAD_BEFORE,(DWORD)wanted);config();set_enabled(wanted);trace(TR_RELOAD_AFTER,(DWORD)wanted);break;
         case ID_EXIT:DestroyWindow(w);break;
         } return 0;
     case WM_WTSSESSION_CHANGE:
-        if(wp==WTS_SESSION_LOCK||wp==WTS_SESSION_UNLOCK||wp==WTS_CONSOLE_CONNECT||wp==WTS_CONSOLE_DISCONNECT||wp==WTS_REMOTE_CONNECT||wp==WTS_REMOTE_DISCONNECT) { reset_transition(); logline(L"Session transition: gesture reset",(DWORD)wp); }
+        if(wp==WTS_SESSION_LOCK||wp==WTS_SESSION_UNLOCK||wp==WTS_CONSOLE_CONNECT||wp==WTS_CONSOLE_DISCONNECT||wp==WTS_REMOTE_CONNECT||wp==WTS_REMOTE_DISCONNECT) { trace(TR_SESSION_BEFORE,(DWORD)wp); reset_transition(); trace(TR_SESSION_AFTER,(DWORD)wp); logline(L"Session transition: gesture reset",(DWORD)wp); }
         return 0;
     case WM_POWERBROADCAST:
         if(wp==PBT_APMSUSPEND) { suspended=TRUE; if(state==PENDING||state==LONG_DONE) { KillTimer(w,TIMER); state=CANCELLED; } }
@@ -252,7 +281,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE prev,LPWSTR cmd,int show) {
     if(!paths()) { CloseHandle(mutex); return 1; }
     int argc; LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&argc);
     if(argv) { for(int i=1;i<argc;i++) if(!_wcsicmp(argv[i],L"-verbose")) verbose=TRUE; LocalFree(argv); }
-    logline(L"CapsSwitch 0.2.1 started",0); config();
+    logline(L"CapsSwitch 0.2.2-dev.1 started",0); config();
     WNDCLASSW cls={0}; cls.lpfnWndProc=wndproc; cls.hInstance=h; cls.lpszClassName=APP;
     if(!RegisterClassW(&cls)) { CloseHandle(mutex); return 1; }
     window=CreateWindowExW(0,APP,APP,WS_OVERLAPPED,0,0,0,0,NULL,NULL,h,NULL);
