@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3-dev.1 — settings experiment
+
+- Native Win32 settings dialog with trackbar, enabled and logging checkboxes, Defaults, Cancel and Apply.
+- Keep INI/log beside EXE; add Verbose key and startup-only -verbose override.
+- Remove external editor launch; keep Reload settings and normal HKCU Run support.
+- Preserve 0.2.1 keyboard algorithm. Diagnostic 0.2.2-dev.1 branch retained separately; field testing indicated privilege-dependent behavior, not a confirmed stuck state.
+- Optional elevated startup is externally managed and requires a protected directory; no automatic elevation or task creation.
+- Build and runtime verification pending.
+
 ## 0.2.1 — development / testing pending
 
 - Check executable path length before formatting HKCU Run command; reject paths exceeding 258 UTF-16 code units without crashing.
