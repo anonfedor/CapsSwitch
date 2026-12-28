@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased — 0.1
+## 0.2 — development / testing pending
 
-- Initialize project documentation and development plan.
-- Windows build and runtime testing pending.
+- Rearm early long-press timer for remaining duration; cancel and log on rearm failure.
+- Reset gesture on WTS session and desktop-switch notifications (coverage requires testing).
+- Retry tray registration if Explorer is not ready.
+- Reduce startup and editor stack buffers; load small tray icons.
+- Warn once if verbose log cannot be opened.
+- Preserve existing language switching and input ordering.
+- Shift-based Caps Lock deactivation remains unresolved.
+
+## 0.1 — field-tested baseline
+
+- Native Caps Lock tap/hold switching, tray, INI, startup registration and verbose logging.
+- Correct MSVC build by compiling C separately and linking resources.
+- User confirmed build, tap/hold, Shift+Caps passthrough, five-second hold, INI reload, logging and operation with and without UAC. Exact UAC sequence and latency not established.
+- Preserved at branch `baseline/0.1`.
