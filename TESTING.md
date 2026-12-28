@@ -41,3 +41,16 @@
 - [ ] With Verbose=0, start with -verbose. Settings checkbox must remain unchecked and indicate temporary logging. Change only duration and Apply: INI remains 0 and log continues.
 - [ ] Explicitly toggle logging and Apply: saved value matches checkbox and temporary override is cleared. Cancel does not change either state.
 - [ ] Defaults followed by Apply, or Reload settings with Verbose=0, disables temporary logging. Relaunch without -verbose must not inherit temporary logging.
+
+## Field report — 2026-12-28 (0.3-dev.3)
+
+Maintainer-reported results for source snapshot 533bff27376c38179cd48bc5087199b92f9fa0f9:
+
+- [x] Windows build and ordinary use; no further bugs reported in initial testing.
+- [x] Tray double-click toggles on/off; enabling with double-click and disabling via checkbox, and the reverse, work consistently.
+- [x] Interactive elevated scheduled task starts EXE from Program Files; task state Running observed. Existing desktop instance initially prevented a second instance, as expected.
+- [x] After reboot, startup and language switching in ordinary and elevated windows work normally.
+- [ ] Independently verify all individual logging, settings, DPI, sleep and other regression cases above; blanket positive report is not evidence of each exact edge case.
+- [ ] Extended daily-use testing, including >72 hours if practical. ExecutionTimeLimit was configured to zero; actual PT0S output not yet reported.
+
+Feature freeze: no source changes until a real defect or explicit resumption. Remaining UI feedback: replace misleading '(registered)' wording on ordinary startup menu and avoid enabling HKCU Run when scheduled startup is configured. Future task detection must distinguish the correct executable/account/task and be tested; do not implement during freeze.
