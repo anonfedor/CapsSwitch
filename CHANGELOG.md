@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3-dev.2 — exact duration input
+
+- Add numeric duration entry synchronized with the slider.
+- Validate 1–1000 ms before applying settings.
+- Restore shellapi.h alongside commctrl.h (build fix from dev.1).
+- Windows build and runtime testing pending.
+
 ## 0.3-dev.1 — settings experiment
 
 - Native Win32 settings dialog with trackbar, enabled and logging checkboxes, Defaults, Cancel and Apply.
