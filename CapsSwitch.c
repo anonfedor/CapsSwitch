@@ -116,6 +116,7 @@ static BOOL paths(void) {
     wchar_t base[MAX_PATH], dir[MAX_PATH];
     if(!begin_data()) return FALSE;
     BOOL ok=SUCCEEDED(SHGetFolderPathW(NULL,CSIDL_LOCAL_APPDATA|CSIDL_FLAG_CREATE,data_token,SHGFP_TYPE_CURRENT,base))
+        && wcslen(base)+11<MAX_PATH
         && swprintf_s(dir,MAX_PATH,L"%ls\\CapsSwitch",base)>0;
     if(ok && !CreateDirectoryW(dir,NULL)) {
         DWORD error=GetLastError(), attrs=GetFileAttributesW(dir);
