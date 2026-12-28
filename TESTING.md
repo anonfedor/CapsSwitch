@@ -1,6 +1,6 @@
 # Windows test checklist
 
-No runtime tests have been confirmed yet.
+0.1 baseline and selected 0.2.1/0.2.2-dev.1 tests have been reported. Remaining regression checks are pending.
 
 - [ ] Build with MSVC x64 and Windows PowerShell 5.1
 - [ ] Short tap switches layout once
@@ -26,3 +26,12 @@ No runtime tests have been confirmed yet.
 - [ ] Desktop-switch diagnostics distinct from focus/modifier cancellation.
 - [ ] Hold Caps while switching to an elevated window, release there, return to normal window; verify first subsequent Caps tap. Repeat with UAC and lock/unlock. Missing key-up recovery is not guaranteed.
 - [ ] Repeat normal tap/hold, long hold, modifiers, INI reload, verbose log and exit tests.
+
+## 0.3-dev.1 settings
+
+- [ ] MSVC build and launch; verify Settings opens, slider and label follow each other, keyboard navigation and DPI scaling.
+- [ ] Defaults and Cancel/close do not save; Apply saves and closes. Test 1, 350, 1000 ms, existing INI without Verbose, and read-only INI/directory.
+- [ ] Toggle logging on/off without restart; -verbose enables on launch and reload can disable it. Ordinary keystrokes are not logged.
+- [ ] Verify Enabled state, tray toggle, reload, ordinary startup, exit and previous tap/hold tests.
+- [ ] Review privileged GUI and protected file access before scheduling unattended elevation. Manually test elevated mode, ordinary/elevated windows and UAC return.
+- [ ] After review, test administrator-authorized interactive logon task from protected installation path; ordinary Run registration disabled, only one instance, tray visible, no external editor, exit works.
