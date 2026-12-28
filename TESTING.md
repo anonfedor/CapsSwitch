@@ -35,3 +35,9 @@
 - [ ] Verify Enabled state, tray toggle, reload, ordinary startup, exit and previous tap/hold tests.
 - [ ] Review privileged GUI and protected file access before scheduling unattended elevation. Manually test elevated mode, ordinary/elevated windows and UAC return.
 - [ ] After review, test administrator-authorized interactive logon task from protected installation path; ordinary Run registration disabled, only one instance, tray visible, no external editor, exit works.
+
+## 0.3-dev.3 logging regression
+
+- [ ] With Verbose=0, start with -verbose. Settings checkbox must remain unchecked and indicate temporary logging. Change only duration and Apply: INI remains 0 and log continues.
+- [ ] Explicitly toggle logging and Apply: saved value matches checkbox and temporary override is cleared. Cancel does not change either state.
+- [ ] Defaults followed by Apply, or Reload settings with Verbose=0, disables temporary logging. Relaunch without -verbose must not inherit temporary logging.
