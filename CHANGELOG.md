@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 — development / testing pending
+
+- Check executable path length before formatting HKCU Run command; reject paths exceeding 258 UTF-16 code units without crashing.
+- Recover existing tray icon via NIM_MODIFY if NIM_ADD fails.
+- Give desktop-switch events a distinct diagnostic message.
+- Preserve tray-first startup policy and existing keyboard gesture logic.
+- Add regression tests for missing key-up during elevated-window transitions; no speculative timeout recovery.
+
 ## 0.2 — development / testing pending
 
 - Rearm early long-press timer for remaining duration; cancel and log on rearm failure.
