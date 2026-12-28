@@ -5,7 +5,8 @@
 - Separate persistent Verbose preference, temporary -verbose override, and effective logging.
 - Duration-only Apply preserves temporary logging without persisting it.
 - Explicit logging changes, Defaults applied, or Reload settings clear the temporary override.
-- Windows build and runtime testing pending.
+- 2026-12-28: maintainer reports successful build, tray/checkbox cross-toggle, normal operation and elevated scheduled startup after reboot. Feature freeze; daily-use testing begins. Full regression/security certification not claimed.
+- Deferred UI feedback: clarify ordinary startup label and prevent duplicate startup registration when a scheduled task is configured.
 
 ## 0.3-dev.2 — exact duration input
 
