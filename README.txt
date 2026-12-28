@@ -1,4 +1,4 @@
-CapsSwitch 0.3-dev.1 - Windows x64, C17, Win32
+CapsSwitch 0.3-dev.3 - Windows x64, C17, Win32
 
 Build in Windows PowerShell 5.1:
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
@@ -17,7 +17,7 @@ HoldDuration: 1..1000 ms, default 350; Windows timers have coarse resolution.
 Enabled: 0 or 1. Tray double-click toggles. Exit removes hook.
 Startup registration is opt-in via HKCU Run; menu shows registration only,
 not Task Manager Startup Apps approval/disable status. Disable before moving EXE.
-Verbose=0 or 1 controls logging; -verbose enables it initially. Settings or reload may override it. Verbose writes CapsSwitch.log beside EXE, append-only, no ordinary key contents.
+Verbose=0 or 1 controls persistent logging; -verbose enables temporary logging without changing the INI. Duration-only Apply preserves the temporary override; explicit logging changes, applied Defaults or Reload settings clear it. Verbose writes CapsSwitch.log beside EXE, append-only, no ordinary key contents.
 Logs record insertion of shortcut, not confirmation of layout change.
 
 Known limitations: source not compiled or run on Windows in author environment.
