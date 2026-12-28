@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2-dev.1 — diagnostic experiment
+
+- Add verbose-only tracing of physical Caps events, gesture state, decisions, SendInput counts, desktop/session transitions, tray menu and reload.
+- No intended behavioral fix for UAC recovery; Windows build and runtime testing pending.
+- Keep normal keyboard input and window titles out of logs.
+
 ## 0.2.1 — development / testing pending
 
 - Check executable path length before formatting HKCU Run command; reject paths exceeding 258 UTF-16 code units without crashing.
