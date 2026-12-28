@@ -29,7 +29,7 @@
 #define ID_SETTINGS 104
 #define DLG_SETTINGS 200
 #define IDC_HOLD 201
-#define IDC_HOLD_LABEL 202
+#define IDC_HOLD_EDIT 202
 #define IDC_ENABLED 203
 #define IDC_VERBOSE 204
 #define IDC_DEFAULTS 205
@@ -144,7 +144,7 @@ static LRESULT CALLBACK keyboard(int code,WPARAM wp,LPARAM lp) {
 }
 static void update_tray(void) {
     int i=hook?0:(wanted?2:1); tray.hIcon=icons[i];
-    swprintf_s(tray.szTip,128,L"CapsSwitch 0.3-dev.1 - %ls (%u ms)",i==0?L"Active":i==1?L"Disabled":L"Hook error",(unsigned)hold);
+    swprintf_s(tray.szTip,128,L"CapsSwitch 0.3-dev.2 - %ls (%u ms)",i==0?L"Active":i==1?L"Disabled":L"Hook error",(unsigned)hold);
     if(tray_added) Shell_NotifyIconW(NIM_MODIFY,&tray);
 }
 static void add_tray(void) {
@@ -199,11 +199,20 @@ static void toggle_startup(void) {
     logline(L"Startup registry result",(DWORD)r);
     if(r!=ERROR_SUCCESS) MessageBoxW(window,L"Could not update startup registration.",APP,MB_ICONERROR);
 }
+static BOOL settings_read_hold(HWND dlg,unsigned *value) {
+    wchar_t buf[16];
+    UINT n=GetDlgItemTextW(dlg,IDC_HOLD_EDIT,buf,16);
+    if(!n||n>4) return FALSE;
+    unsigned x=0;
+    for(UINT i=0;i<n;i++) {
+        if(buf[i]<L'0'||buf[i]>L'9') return FALSE;
+        x=x*10+(unsigned)(buf[i]-L'0');
+    }
+    if(x<1||x>1000) return FALSE;
+    *value=x; return TRUE;
+}
 static void settings_label(HWND dlg) {
-    wchar_t buf[32];
-    unsigned value=(unsigned)SendDlgItemMessageW(dlg,IDC_HOLD,TBM_GETPOS,0,0);
-    swprintf_s(buf,32,L"%u ms",value);
-    SetDlgItemTextW(dlg,IDC_HOLD_LABEL,buf);
+    SetDlgItemInt(dlg,IDC_HOLD_EDIT,(UINT)SendDlgItemMessageW(dlg,IDC_HOLD,TBM_GETPOS,0,0),FALSE);
 }
 static void settings_values(HWND dlg,unsigned value,BOOL on,BOOL logging) {
     SendDlgItemMessageW(dlg,IDC_HOLD,TBM_SETPOS,TRUE,(LPARAM)value);
@@ -212,26 +221,39 @@ static void settings_values(HWND dlg,unsigned value,BOOL on,BOOL logging) {
     settings_label(dlg);
 }
 static INT_PTR CALLBACK settings_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) {
-    (void)lp;
     switch(msg) {
     case WM_INITDIALOG:
         settings_dialog=dlg;
+        SendDlgItemMessageW(dlg,IDC_HOLD_EDIT,EM_SETLIMITTEXT,4,0);
         SendDlgItemMessageW(dlg,IDC_HOLD,TBM_SETRANGE,TRUE,MAKELPARAM(1,1000));
         SendDlgItemMessageW(dlg,IDC_HOLD,TBM_SETTICFREQ,100,0);
         SendDlgItemMessageW(dlg,IDC_HOLD,TBM_SETPAGESIZE,0,50);
         settings_values(dlg,hold,wanted,verbose);
         return TRUE;
     case WM_HSCROLL:
-        settings_label(dlg); return TRUE;
+        if((HWND)lp==GetDlgItem(dlg,IDC_HOLD)) { settings_label(dlg); return TRUE; }
+        break;
     case WM_COMMAND:
         switch(LOWORD(wp)) {
+        case IDC_HOLD_EDIT:
+            if(HIWORD(wp)==EN_CHANGE) {
+                unsigned value;
+                if(settings_read_hold(dlg,&value))
+                    SendDlgItemMessageW(dlg,IDC_HOLD,TBM_SETPOS,TRUE,(LPARAM)value);
+            }
+            return TRUE;
         case IDC_DEFAULTS: settings_values(dlg,350,TRUE,FALSE); return TRUE;
         case IDCANCEL: EndDialog(dlg,IDCANCEL); return TRUE;
         case IDOK: {
-            unsigned value=(unsigned)SendDlgItemMessageW(dlg,IDC_HOLD,TBM_GETPOS,0,0);
+            unsigned value;
+            if(!settings_read_hold(dlg,&value)) {
+                MessageBoxW(dlg,L"Enter a whole number from 1 to 1000 ms.",APP,MB_ICONWARNING);
+                SetFocus(GetDlgItem(dlg,IDC_HOLD_EDIT));
+                SendDlgItemMessageW(dlg,IDC_HOLD_EDIT,EM_SETSEL,0,-1);
+                return TRUE;
+            }
             BOOL on=IsDlgButtonChecked(dlg,IDC_ENABLED)==BST_CHECKED;
             BOOL logging=IsDlgButtonChecked(dlg,IDC_VERBOSE)==BST_CHECKED;
-            if(value<1||value>1000) return TRUE;
             /* Known General keys only; one section write, not a guarantee of
                crash-atomic persistence. Do not apply on reported failure. */
             wchar_t section[96];
@@ -333,7 +355,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE prev,LPWSTR cmd,int show) {
     if(!paths()) { CloseHandle(mutex); return 1; }
     int argc; LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&argc);
     if(argv) { for(int i=1;i<argc;i++) if(!_wcsicmp(argv[i],L"-verbose")) verbose_on_launch=TRUE; LocalFree(argv); }
-    config(); logline(L"CapsSwitch 0.3-dev.1 started",0);
+    config(); logline(L"CapsSwitch 0.3-dev.2 started",0);
     WNDCLASSW cls={0}; cls.lpfnWndProc=wndproc; cls.hInstance=h; cls.lpszClassName=APP;
     if(!RegisterClassW(&cls)) { CloseHandle(mutex); return 1; }
     window=CreateWindowExW(0,APP,APP,WS_OVERLAPPED,0,0,0,0,NULL,NULL,h,NULL);
