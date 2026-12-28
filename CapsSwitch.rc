@@ -11,7 +11,8 @@ CAPTION "CapsSwitch - Settings"
 FONT 9, "Segoe UI"
 BEGIN
     LTEXT "Hold duration:", -1, 10, 10, 100, 12
-    RTEXT "350 ms", 202, 170, 10, 65, 12
+    EDITTEXT 202, 170, 8, 42, 14, ES_NUMBER | ES_RIGHT | WS_TABSTOP
+    LTEXT "ms", -1, 216, 10, 19, 12
     CONTROL "", 201, "msctls_trackbar32", WS_TABSTOP | TBS_AUTOTICKS, 10, 24, 225, 22
     LTEXT "1 ms", -1, 10, 47, 40, 10
     RTEXT "1000 ms", -1, 180, 47, 55, 10
