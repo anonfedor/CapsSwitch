@@ -6,7 +6,7 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <shellapi.h>
+#include <commctrl.h>
 #include <wtsapi32.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,7 +25,13 @@
 #define ID_START 101
 #define ID_EXIT 102
 #define ID_RELOAD 103
-#define ID_EDIT 104
+#define ID_SETTINGS 104
+#define DLG_SETTINGS 200
+#define IDC_HOLD 201
+#define IDC_HOLD_LABEL 202
+#define IDC_ENABLED 203
+#define IDC_VERBOSE 204
+#define IDC_DEFAULTS 205
 
 enum { IDLE, PASS, PENDING, LONG_DONE, CANCELLED };
 enum { LOG_SHORT=1, LOG_LONG, LOG_INPUT_FAIL, LOG_CANCEL, LOG_TIMER_FAIL, LOG_REARM_FAIL, LOG_DESKTOP };
@@ -36,13 +42,14 @@ static NOTIFYICONDATAW tray;
 static UINT taskbar;
 static BOOL tray_added, session_registered;
 static HWINEVENTHOOK desktop_hook;
-static BOOL verbose, enabled=TRUE, wanted=TRUE, stopping, suspended;
+static BOOL verbose, verbose_on_launch, enabled=TRUE, wanted=TRUE, stopping, suspended;
 static int state=IDLE;
 static uint16_t hold=350, gesture_hold;
 static DWORD started;
 static HWND target;
 static wchar_t exe[32768], ini[32768], logfile[32768];
 static HICON icons[3];
+static HWND settings_dialog;
 
 static void logline(const wchar_t *s, unsigned long value) {
     if (!verbose) return;
@@ -77,7 +84,7 @@ static BOOL paths(void) {
 static void config(void) {
     HANDLE f=CreateFileW(ini,GENERIC_WRITE,FILE_SHARE_READ,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
     if(f!=INVALID_HANDLE_VALUE) {
-        const char data[]="[General]\r\n; Long press in milliseconds (1-1000).\r\nHoldDuration=350\r\n; Enable on launch (0 or 1).\r\nEnabled=1\r\n";
+        const char data[]="[General]\r\n; Long press in milliseconds (1-1000).\r\nHoldDuration=350\r\n; Enable on launch (0 or 1).\r\nEnabled=1\r\n; Diagnostic logging (0 or 1).\r\nVerbose=0\r\n";
         DWORD n; BOOL ok=WriteFile(f,data,(DWORD)(sizeof(data)-1),&n,NULL); CloseHandle(f);
         if(!ok||n!=(DWORD)(sizeof(data)-1)) logline(L"INI creation incomplete",0);
     }
@@ -87,6 +94,9 @@ static void config(void) {
     hold=(uint16_t)((!errno && end!=buf && !*end && buf[0]!=L'-' && x>=1 && x<=1000)?x:350);
     GetPrivateProfileStringW(L"General",L"Enabled",L"1",buf,64,ini);
     wanted=wcscmp(buf,L"0")!=0;
+    GetPrivateProfileStringW(L"General",L"Verbose",L"0",buf,64,ini);
+    verbose=wcscmp(buf,L"1")==0;
+    if(verbose_on_launch) { verbose=TRUE; verbose_on_launch=FALSE; }
     logline(L"HoldDuration ms",hold);
 }
 static void inject(BOOL caps) {
@@ -133,7 +143,7 @@ static LRESULT CALLBACK keyboard(int code,WPARAM wp,LPARAM lp) {
 }
 static void update_tray(void) {
     int i=hook?0:(wanted?2:1); tray.hIcon=icons[i];
-    swprintf_s(tray.szTip,128,L"CapsSwitch 0.2.1 - %ls (%u ms)",i==0?L"Active":i==1?L"Disabled":L"Hook error",(unsigned)hold);
+    swprintf_s(tray.szTip,128,L"CapsSwitch 0.3-dev.1 - %ls (%u ms)",i==0?L"Active":i==1?L"Disabled":L"Hook error",(unsigned)hold);
     if(tray_added) Shell_NotifyIconW(NIM_MODIFY,&tray);
 }
 static void add_tray(void) {
@@ -188,12 +198,82 @@ static void toggle_startup(void) {
     logline(L"Startup registry result",(DWORD)r);
     if(r!=ERROR_SUCCESS) MessageBoxW(window,L"Could not update startup registration.",APP,MB_ICONERROR);
 }
+static void settings_label(HWND dlg) {
+    wchar_t buf[32];
+    unsigned value=(unsigned)SendDlgItemMessageW(dlg,IDC_HOLD,TBM_GETPOS,0,0);
+    swprintf_s(buf,32,L"%u ms",value);
+    SetDlgItemTextW(dlg,IDC_HOLD_LABEL,buf);
+}
+static void settings_values(HWND dlg,unsigned value,BOOL on,BOOL logging) {
+    SendDlgItemMessageW(dlg,IDC_HOLD,TBM_SETPOS,TRUE,(LPARAM)value);
+    CheckDlgButton(dlg,IDC_ENABLED,on?BST_CHECKED:BST_UNCHECKED);
+    CheckDlgButton(dlg,IDC_VERBOSE,logging?BST_CHECKED:BST_UNCHECKED);
+    settings_label(dlg);
+}
+static INT_PTR CALLBACK settings_proc(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) {
+    (void)lp;
+    switch(msg) {
+    case WM_INITDIALOG:
+        settings_dialog=dlg;
+        SendDlgItemMessageW(dlg,IDC_HOLD,TBM_SETRANGE,TRUE,MAKELPARAM(1,1000));
+        SendDlgItemMessageW(dlg,IDC_HOLD,TBM_SETTICFREQ,100,0);
+        SendDlgItemMessageW(dlg,IDC_HOLD,TBM_SETPAGESIZE,0,50);
+        settings_values(dlg,hold,wanted,verbose);
+        return TRUE;
+    case WM_HSCROLL:
+        settings_label(dlg); return TRUE;
+    case WM_COMMAND:
+        switch(LOWORD(wp)) {
+        case IDC_DEFAULTS: settings_values(dlg,350,TRUE,FALSE); return TRUE;
+        case IDCANCEL: EndDialog(dlg,IDCANCEL); return TRUE;
+        case IDOK: {
+            unsigned value=(unsigned)SendDlgItemMessageW(dlg,IDC_HOLD,TBM_GETPOS,0,0);
+            BOOL on=IsDlgButtonChecked(dlg,IDC_ENABLED)==BST_CHECKED;
+            BOOL logging=IsDlgButtonChecked(dlg,IDC_VERBOSE)==BST_CHECKED;
+            if(value<1||value>1000) return TRUE;
+            /* Known General keys only; one section write, not a guarantee of
+               crash-atomic persistence. Do not apply on reported failure. */
+            wchar_t section[96];
+            int n=swprintf_s(section,96,L"HoldDuration=%u",value);
+            if(n<0) return TRUE;
+            int m=swprintf_s(section+n+1,96-(size_t)n-1,L"Enabled=%u",on?1u:0u);
+            if(m<0) return TRUE;
+            int z=swprintf_s(section+n+m+2,96-(size_t)n-(size_t)m-2,L"Verbose=%u",logging?1u:0u);
+            if(z<0) return TRUE;
+            section[n+m+z+3]=0;
+            if(!WritePrivateProfileSectionW(L"General",section,ini)) {
+                MessageBoxW(dlg,L"Could not save settings. Check the directory permissions.",APP,MB_ICONERROR);
+                return TRUE;
+            }
+            if(verbose&&!logging) logline(L"Diagnostic logging disabled",0);
+            hold=(uint16_t)value; verbose=logging;
+            logline(L"Settings applied; HoldDuration ms",hold);
+            set_enabled(on);
+            if(wanted!=on || enabled!=on)
+                MessageBoxW(dlg,L"Settings were saved, but the hook could not change state.",APP,MB_ICONWARNING);
+            EndDialog(dlg,IDOK); return TRUE;
+        }
+        } break;
+    case WM_CLOSE: EndDialog(dlg,IDCANCEL); return TRUE;
+    }
+    return FALSE;
+}
+static void show_settings(void) {
+    if(settings_dialog) { SetForegroundWindow(settings_dialog); return; }
+    INITCOMMONCONTROLSEX cc={sizeof(cc),ICC_BAR_CLASSES};
+    if(!InitCommonControlsEx(&cc)) {
+        MessageBoxW(window,L"Could not initialize settings controls.",APP,MB_ICONERROR); return;
+    }
+    INT_PTR result=DialogBoxParamW(instance,MAKEINTRESOURCEW(DLG_SETTINGS),window,settings_proc,0);
+    settings_dialog=NULL;
+    if(result==-1) MessageBoxW(window,L"Could not open settings.",APP,MB_ICONERROR);
+}
 static void menu(void) {
     HMENU m=CreatePopupMenu(); if(!m) return;
     AppendMenuW(m,MF_STRING|(enabled?MF_CHECKED:0),ID_ENABLE,L"Enabled");
     AppendMenuW(m,MF_STRING|(startup()?MF_CHECKED:0),ID_START,L"Start with Windows (registered)");
     AppendMenuW(m,MF_SEPARATOR,0,NULL);
-    AppendMenuW(m,MF_STRING,ID_EDIT,L"Edit settings (INI)");
+    AppendMenuW(m,MF_STRING,ID_SETTINGS,L"Settings...");
     AppendMenuW(m,MF_STRING,ID_RELOAD,L"Reload settings");
     AppendMenuW(m,MF_SEPARATOR,0,NULL); AppendMenuW(m,MF_STRING,ID_EXIT,L"Exit");
     POINT p; GetCursorPos(&p); SetForegroundWindow(window);
@@ -229,7 +309,7 @@ static LRESULT CALLBACK wndproc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         switch(LOWORD(wp)) {
         case ID_ENABLE:set_enabled(!enabled); save_enabled();break;
         case ID_START:toggle_startup();break;
-        case ID_EDIT: { size_t n=wcslen(ini)+3; wchar_t *arg=malloc(n*sizeof(*arg)); if(arg) { if(swprintf_s(arg,n,L"\"%ls\"",ini)>0) ShellExecuteW(w,L"open",L"notepad.exe",arg,NULL,SW_SHOWNORMAL); free(arg); } else logline(L"INI editor allocation failed",0); break; }
+        case ID_SETTINGS:show_settings();break;
         case ID_RELOAD:config();set_enabled(wanted);break;
         case ID_EXIT:DestroyWindow(w);break;
         } return 0;
@@ -251,8 +331,8 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE prev,LPWSTR cmd,int show) {
     if(!mutex||err==ERROR_ALREADY_EXISTS) { if(mutex) CloseHandle(mutex); return 1; }
     if(!paths()) { CloseHandle(mutex); return 1; }
     int argc; LPWSTR *argv=CommandLineToArgvW(GetCommandLineW(),&argc);
-    if(argv) { for(int i=1;i<argc;i++) if(!_wcsicmp(argv[i],L"-verbose")) verbose=TRUE; LocalFree(argv); }
-    logline(L"CapsSwitch 0.2.1 started",0); config();
+    if(argv) { for(int i=1;i<argc;i++) if(!_wcsicmp(argv[i],L"-verbose")) verbose_on_launch=TRUE; LocalFree(argv); }
+    config(); logline(L"CapsSwitch 0.3-dev.1 started",0);
     WNDCLASSW cls={0}; cls.lpfnWndProc=wndproc; cls.hInstance=h; cls.lpszClassName=APP;
     if(!RegisterClassW(&cls)) { CloseHandle(mutex); return 1; }
     window=CreateWindowExW(0,APP,APP,WS_OVERLAPPED,0,0,0,0,NULL,NULL,h,NULL);
