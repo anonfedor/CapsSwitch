@@ -8,7 +8,7 @@ if (!(Test-Path -LiteralPath $vcvars)) { throw 'vcvars64.bat not found.' }
 Push-Location -LiteralPath $PSScriptRoot
 try {
     $env:CAPSSWITCH_VCVARS = $vcvars
-    & $env:ComSpec /d /c 'call "%CAPSSWITCH_VCVARS%" && rc /nologo CapsSwitch.rc && cl /nologo /TC /std:c17 /W4 /O1 /MT /utf-8 /c CapsSwitch.c && link /nologo /SUBSYSTEM:WINDOWS /OUT:CapsSwitch.exe CapsSwitch.obj CapsSwitch.res user32.lib shell32.lib advapi32.lib wtsapi32.lib'
+    & $env:ComSpec /d /c 'call "%CAPSSWITCH_VCVARS%" && rc /nologo CapsSwitch.rc && cl /nologo /TC /std:c17 /W4 /O1 /MT /utf-8 /c CapsSwitch.c && link /nologo /SUBSYSTEM:WINDOWS /OUT:CapsSwitch.exe CapsSwitch.obj CapsSwitch.res user32.lib shell32.lib advapi32.lib wtsapi32.lib comctl32.lib'
     if ($LASTEXITCODE -ne 0) { throw "Build failed: $LASTEXITCODE" }
     Remove-Item -LiteralPath 'CapsSwitch.obj','CapsSwitch.res' -ErrorAction SilentlyContinue
     Get-Item -LiteralPath 'CapsSwitch.exe' | Select-Object FullName,Length
